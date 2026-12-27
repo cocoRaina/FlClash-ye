@@ -95,10 +95,17 @@ jobs:
           apks=(dist/*.apk)
           test "${#apks[@]}" -eq 1
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          "$tools/apksigner" verify --print-certs "${apks[0]}"
+          signature="$("$tools/apksigner" verify --print-certs "${apks[0]}")"
+          grep -F 'certificate SHA-256 digest: ec0bf1d1f02fef534ed4d3e7a92fd2c73f3aea25a46a99328dd2745ebc5aea43' <<< "$signature"
           badging="$("$tools/aapt" dump badging "${apks[0]}")"
-          grep -F "package: name='com.cocoraina.nimbusfly' versionCode='$GITHUB_RUN_NUMBER' versionName='1.0.$GITHUB_RUN_NUMBER'" <<< "$badging"
-          grep -Fx "application-label:'Nimbus Fly'" <<< "$badging"
+          package="$(grep '^package:' <<< "$badging")"
+          printf '%s\n' "$package"
+          # Flutter adds 2 * 1000 to arm64 split APK version codes.
+          code=$((GITHUB_RUN_NUMBER + 2000))
+          grep -F "name='com.cocoraina.nimbusfly'" <<< "$package"
+          grep -F "versionCode='$code'" <<< "$package"
+          grep -F "versionName='1.0.$GITHUB_RUN_NUMBER'" <<< "$package"
+          grep -F "application-label:'Nimbus Fly'" <<< "$badging"
           grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" <<< "$badging"
 
       - name: Upload APK artifact
