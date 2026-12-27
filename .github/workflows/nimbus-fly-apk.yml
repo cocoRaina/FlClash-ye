@@ -11,9 +11,11 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: '3.50.1'
-  GO_VERSION: '1.27.1'
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
   NDK_VERSION: r28c
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
 
 jobs:
   build-android:
@@ -28,7 +30,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: core/go.sum
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -75,10 +77,29 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Fetch Concord CA bundle
+        run: |
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+
       - name: Build Android arm64
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-        run: dart tool/package.dart android --arch arm64 -v
+        run: dart tool/package.dart android --arch arm64 --env stable -v
+
+      - name: Verify signed Nimbus Fly APK
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(dist/*.apk)
+          test "${#apks[@]}" -eq 1
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools/apksigner" verify --print-certs "${apks[0]}"
+          badging="$("$tools/aapt" dump badging "${apks[0]}")"
+          grep -F "package: name='com.cocoraina.nimbusfly' versionCode='$GITHUB_RUN_NUMBER' versionName='1.0.$GITHUB_RUN_NUMBER'" <<< "$badging"
+          grep -Fx "application-label:'Nimbus Fly'" <<< "$badging"
+          grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" <<< "$badging"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -94,7 +115,7 @@ jobs:
           tag_name: nimbus-fly-v1.0.${{ github.run_number }}
           name: Nimbus Fly v1.0.${{ github.run_number }}
           body: |
-            Nimbus Fly Android arm64 build.
+            Nimbus Fly Android arm64 build based on FlClash v0.9.7.
           files: dist/*.apk
           fail_on_unmatched_files: true
           draft: false
